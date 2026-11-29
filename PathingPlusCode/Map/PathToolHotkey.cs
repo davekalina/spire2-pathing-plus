@@ -144,8 +144,10 @@ internal static class InputDefaultsPatch
     /// rebound, so a key the player chose is already there and is never touched. A
     /// default is also held back when another action already has that key: while the
     /// shortcut was missing, a player could have given its key to something else, and
-    /// one key opening two things is worse than a shortcut with none. An empty map means
-    /// the manager has not loaded yet, and it will read the patched defaults itself.
+    /// one key opening two things is worse than a shortcut with none. That only applies
+    /// here, though: when mods load first, the game's own merge layers the same save
+    /// over the patched defaults with no such check. An empty map means the manager has
+    /// not loaded yet, and it will read the patched defaults itself.
     /// </summary>
     internal static void MergeIntoLiveMaps()
     {
@@ -192,6 +194,8 @@ internal static class InputDefaultsPatch
     /// listening, leaving it stuck waiting for a key. Seeding <c>Key.None</c> first turns
     /// the swap into what it means here: the previous holder becomes unbound, visibly, in
     /// the same list. Any action, not only this mod's, since the failure is the same.
+    /// Taking E unbinds End Turn and Confirm together, because the game keeps those two
+    /// on one key.
     /// </summary>
     [HarmonyPrefix]
     [HarmonyPatch(nameof(NInputManager.ModifyMKbKey))]
@@ -204,13 +208,32 @@ internal static class InputDefaultsPatch
         Guard.Run("Preparing a keyboard-only rebind", () => SeedUnbound(__instance, "_fKbInputMap", input));
 
     private static void SeedUnbound(NInputManager manager, string liveField, StringName input) =>
-        LiveMap(manager, liveField)?.TryAdd(input, Key.None);
+        LiveMap(manager, liveField, "a rebind may fail")?.TryAdd(input, Key.None);
 
-    private static Dictionary<StringName, Key>? LiveMap(NInputManager manager, string field)
+    /// <summary>
+    /// Keeps an unbound action unbound. The game matches every map entry against each
+    /// key's keycode with no check for <c>Key.None</c>, which it never needed: no vanilla
+    /// entry holds it. Now that a rebind can leave one, a key event that carries no
+    /// keycode would fire whatever was unbound. Such an event matches nothing in a
+    /// vanilla map, so dropping it here changes nothing else.
+    /// </summary>
+    [HarmonyPrefix]
+    [HarmonyPatch("ProcessHotkeyInput")]
+    private static bool BeforeProcessHotkeyInput(InputEvent inputEvent) => HasKeycode(inputEvent);
+
+    [HarmonyPrefix]
+    [HarmonyPatch("ProcessFkbInput")]
+    private static bool BeforeProcessFkbInput(InputEvent inputEvent) => HasKeycode(inputEvent);
+
+    private static bool HasKeycode(InputEvent inputEvent) =>
+        inputEvent is not InputEventKey { Keycode: Key.None };
+
+    private static Dictionary<StringName, Key>? LiveMap(NInputManager manager, string field,
+        string consequence = "shortcut defaults may be missing")
     {
         if (AccessTools.Field(typeof(NInputManager), field)?.GetValue(manager) is Dictionary<StringName, Key> map)
             return map;
-        MainFile.Logger.Warn($"NInputManager.{field} not found; shortcut defaults may be missing.");
+        MainFile.Logger.Warn($"NInputManager.{field} not found; {consequence}.");
         return null;
     }
 }
