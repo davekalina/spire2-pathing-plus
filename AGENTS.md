@@ -204,6 +204,16 @@ left stick. And **a row must be able to name itself before it tries to**:
 through `_Ready` leaves signals it never connected to be disconnected on the way out —
 a broken Settings panel for the game's own bindings, not merely a missing row.
 
+**The defaults patch can lose a startup race, so the live map is repaired too.**
+`NInputManager` builds its key map one frame into startup, but the mod loader first
+awaits a Steam Workshop query and only then runs mod initializers. When the input
+manager wins (it does on 0.114), the map is built from unpatched defaults and Q is
+simply not bound — no error, no row binding, nothing. `PathToolHotkey.EnsureBound`
+writes the default into `NInputManager._mKbInputMap` when the action is missing, at
+every point of use: map open, the hover tip, and each Settings row. Missing can only
+mean this, since the game saves the whole map on any rebind; it holds back if another
+action already has Q.
+
 `ModStrings` is what makes that possible: **`LocTable.MergeWith` is public**, so a mod
 can add loc entries and then use any native widget that takes a `LocString` — the
 settings row title and the toolbar hover tip both do. Entries do **not** survive a
@@ -712,7 +722,7 @@ Game coupling that a game update can move (verify after every update):
   `NInputManager.remappable*Inputs` lists being **mutable `List<StringName>` behind an
   `IReadOnlyList`** — if that ever becomes a genuinely immutable collection the row
   cannot be added, and the mod says so in the log rather than failing.
-- Reflection: `NMapScreen._mapPointDictionary`, `NMapScreen._targetDragPos`, and for
+- Reflection: `NInputManager._mKbInputMap`, `NMapScreen._mapPointDictionary`, `NMapScreen._targetDragPos`, and for
   the zoom-in snap to the current row `NMapScreen.GetRowScrollPos(int)` (0.113) or
   `NMapScreen._distY` (0.111) — see `GameCompat.RowScrollTarget`.
 - Scroll assumptions: the `_targetDragPos` clamp range [-600, 1800], and on 0.111 the

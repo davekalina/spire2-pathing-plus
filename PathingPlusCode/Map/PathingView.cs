@@ -669,7 +669,10 @@ internal sealed class PathingView : IDisposable
         if (NHotkeyManager.Instance is not { } hotkeys)
             return;
         if (listening)
+        {
+            PathToolHotkey.EnsureBound();
             GameCompat.PushHotkeyReleasedBinding(hotkeys, PathToolHotkey.Action, _screen, OnPathToolHotkey);
+        }
         else
             GameCompat.RemoveHotkeyReleasedBinding(hotkeys, PathToolHotkey.Action, _screen, OnPathToolHotkey);
     });
