@@ -89,12 +89,49 @@ internal static class PathToolHotkey
     /// </summary>
     public static string? CurrentKeyLabel() => Guard.Run("Reading the path tool shortcut", () =>
     {
+        EnsureBound();
         var key = NInputManager.Instance?.GetCurrentHotkey(Action) ?? Key.None;
         // The game's own Settings rows print the enum name, warts and all — Key1 for
         // the 1 key. Matching it beats inventing a prettier name the rebinding screen
         // then contradicts.
         return key == Key.None ? null : key.ToString();
     }, null);
+
+    private static readonly AccessTools.FieldRef<NInputManager, Dictionary<StringName, Key>>? MKbInputMap =
+        AccessTools.Field(typeof(NInputManager), "_mKbInputMap") is { } field
+            ? AccessTools.FieldRefAccess<NInputManager, Dictionary<StringName, Key>>(field)
+            : null;
+
+    /// <summary>
+    /// Puts the default key into the live mouse-and-keyboard map if the shortcut is
+    /// missing from it.
+    ///
+    /// <see cref="InputDefaultsPatch" /> only helps if the patch exists when the game
+    /// reads its defaults, and nothing promises that. <c>NInputManager</c> builds its
+    /// map one frame into startup, while the mod loader first waits on a Steam Workshop
+    /// query and only then runs mod initializers. When the input manager wins that race,
+    /// as it does on 0.114, the map is built from the unpatched defaults, the shortcut
+    /// has no key, and Q does nothing at all, silently.
+    ///
+    /// A missing entry is only ever this: the game saves the whole map whenever a key is
+    /// rebound, so a player's own choice is always present. The default is held back if
+    /// another action already has the key, because the race may have let the player bind
+    /// Q elsewhere in the meantime.
+    /// </summary>
+    public static void EnsureBound()
+    {
+        if (NInputManager.Instance is not { } manager || MKbInputMap is null)
+            return;
+        var map = MKbInputMap(manager);
+        // Still the empty map from the field initializer: the manager has not loaded its
+        // bindings yet, and when it does it will read the patched defaults.
+        if (map is null || map.Count == 0 || map.ContainsKey(Action))
+            return;
+        if (map.Any(binding => binding.Value == DefaultKey && NInputManager.remappableMKbInputs.Contains(binding.Key)))
+            return;
+        map[Action] = DefaultKey;
+        MainFile.Logger.Info($"The path tool shortcut was missing from the key map; bound it to {DefaultKey}.");
+    }
 
     private static void AddToRemappable(IReadOnlyList<StringName> inputs)
     {
@@ -141,6 +178,11 @@ internal static class InputDefaultsPatch
 internal static class InputSettingsTitlePatch
 {
     [HarmonyPrefix]
-    private static void BeforeReady() =>
+    private static void BeforeReady()
+    {
         Guard.Run("Naming the path tool row in Settings", PathToolHotkey.EnsureTitle);
+        // The row shows whatever the map holds, so it must not be built from a map
+        // missing the shortcut — it would read as unbound with Q free.
+        Guard.Run("Binding the path tool shortcut", PathToolHotkey.EnsureBound);
+    }
 }
