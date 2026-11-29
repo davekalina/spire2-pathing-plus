@@ -222,7 +222,10 @@ the rebound action's old key with `map[input]` and no check, so an action with n
 the shortcut in the keyboard-only map, which has no default on purpose — threw there and
 left Settings → Input stuck listening. Prefixes on `ModifyMKbKey` / `ModifyKbOnlyKey` seed
 `Key.None` for a missing action first, so the key's previous holder becomes unbound
-instead.
+instead (taking E unbinds End Turn and Confirm together: the game keeps them on one key).
+The game matches keycodes against every entry with no check for None, which vanilla
+never needed, so prefixes on `ProcessHotkeyInput` / `ProcessFkbInput` drop key events
+that carry no keycode — they match nothing in a vanilla map.
 
 `ModStrings` is what makes that possible: **`LocTable.MergeWith` is public**, so a mod
 can add loc entries and then use any native widget that takes a `LocString` — the
@@ -721,7 +724,8 @@ Game coupling that a game update can move (verify after every update):
   `NControllerManager.GetLeftAnalogStickDirection`,
   `NControllerMapDrawingInput._Process`, and — for the shortcut —
   `NInputManager.DefaultHotkeyInputMap` (a property getter),
-  `NInputManager.ModifyMKbKey` / `ModifyKbOnlyKey`, and `NInputSettingsEntry._Ready`.
+  `NInputManager.ModifyMKbKey` / `ModifyKbOnlyKey` / `ProcessHotkeyInput` /
+  `ProcessFkbInput` (private), and `NInputSettingsEntry._Ready`.
 - Language and fonts: `LocManager.Instance.Language` (the game's three-letter codes)
   and `MegaLabel._Ready` applying `FontManager`'s substitute font; see `ModText`.
 - Loc tables: `settings_ui` (`INPUT_SETTINGS.INPUT_TITLE.pathing_plus_path_tool`) and
