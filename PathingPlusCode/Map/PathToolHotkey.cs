@@ -58,15 +58,15 @@ internal static class PathToolHotkey
         // The keyboard-only list is what makes that column bindable.
         AddToRemappable(NInputManager.remappableMKbInputs);
         AddToRemappable(NInputManager.remappableKbOnlyInputs);
-
-        // Last, once the default is in the patched table: the live map may already
-        // have been built without it.
-        InputDefaultsPatch.MergeIntoLiveMaps();
         // Deliberately not the controller list. Left off, the row simply says it has no
         // controller binding; added, the game's rebind path hands a button's previous
         // owner the button the rebound action used to have — and an action that starts
         // with none has nothing to hand over. Controller players already reach the tool
         // with the left stick click.
+
+        // Last, once the default is in the patched table: the live map may already
+        // have been built without it.
+        InputDefaultsPatch.MergeIntoLiveMaps();
     }
 
     /// <summary>
@@ -134,16 +134,18 @@ internal static class InputDefaultsPatch
     /// for any action the live maps are missing, now that the defaults include it.
     ///
     /// The patch above only helps if it exists when the game reads its defaults, and
-    /// nothing promises that. <c>NInputManager</c> builds its maps a frame into startup;
-    /// the mod loader first waits on a Steam Workshop query and only then runs mod
-    /// initializers. When the input manager wins, as it does on 0.114, the maps are built
-    /// from the unpatched table and the shortcut simply has no key — no error, nothing.
+    /// nothing promises that. <c>NInputManager</c> builds its maps once Steam Input has
+    /// initialised; the mod loader first waits on a Steam Workshop query and only then
+    /// runs mod initializers. When the input manager wins, as it does on 0.114, the maps
+    /// are built from the unpatched table and the shortcut simply has no key — no error,
+    /// nothing.
     ///
     /// Only missing actions are filled. The game saves the whole map whenever anything is
-    /// rebound, so a key the player chose is already there and is never touched; what is
-    /// missing is exactly what the merge would have supplied had it run after the patch.
-    /// An empty map means the manager has not loaded yet, and it will read the patched
-    /// defaults itself when it does.
+    /// rebound, so a key the player chose is already there and is never touched. A
+    /// default is also held back when another action already has that key: while the
+    /// shortcut was missing, a player could have given its key to something else, and
+    /// one key opening two things is worse than a shortcut with none. An empty map means
+    /// the manager has not loaded yet, and it will read the patched defaults itself.
     /// </summary>
     internal static void MergeIntoLiveMaps()
     {
@@ -155,14 +157,61 @@ internal static class InputDefaultsPatch
 
     private static void Merge(NInputManager manager, string liveField, string defaultsProperty)
     {
-        if (AccessTools.Field(typeof(NInputManager), liveField)?.GetValue(manager)
-                is not Dictionary<StringName, Key> { Count: > 0 } live ||
-            AccessTools.PropertyGetter(typeof(NInputManager), defaultsProperty)?.Invoke(null, null)
-                is not Dictionary<StringName, Key> defaults)
+        if (LiveMap(manager, liveField) is not { } live)
             return;
+        // Not loaded yet: the manager reads the patched defaults when it is.
+        if (live.Count == 0)
+            return;
+        if (AccessTools.PropertyGetter(typeof(NInputManager), defaultsProperty)?.Invoke(null, null)
+            is not Dictionary<StringName, Key> defaults)
+        {
+            MainFile.Logger.Warn($"NInputManager.{defaultsProperty} not found; shortcut defaults may be missing.");
+            return;
+        }
         foreach (var (action, key) in defaults)
-            if (live.TryAdd(action, key))
-                MainFile.Logger.Info($"Input map was built before mods loaded; gave {action} its default, {key}.");
+        {
+            if (live.ContainsKey(action))
+                continue;
+            if (live.FirstOrDefault(binding => binding.Value == key).Key is { } holder)
+            {
+                MainFile.Logger.Info($"{action} left without its default, {key}: {holder} already has it.");
+                continue;
+            }
+            live[action] = key;
+            MainFile.Logger.Info($"Input map was built before mods loaded; gave {action} its default, {key}.");
+        }
+    }
+
+    /// <summary>
+    /// Lets an action with no key in a map be rebound to a key another action holds.
+    ///
+    /// Rebinding swaps keys: the action that held the key is handed the rebound action's
+    /// old one, read with <c>map[input]</c> and no check that it exists. An action with
+    /// no entry — the shortcut in the keyboard-only map, which deliberately has no
+    /// default — threw there, and the throw escaped the settings panel before it stopped
+    /// listening, leaving it stuck waiting for a key. Seeding <c>Key.None</c> first turns
+    /// the swap into what it means here: the previous holder becomes unbound, visibly, in
+    /// the same list. Any action, not only this mod's, since the failure is the same.
+    /// </summary>
+    [HarmonyPrefix]
+    [HarmonyPatch(nameof(NInputManager.ModifyMKbKey))]
+    private static void BeforeModifyMKbKey(NInputManager __instance, StringName input) =>
+        Guard.Run("Preparing a keyboard rebind", () => SeedUnbound(__instance, "_mKbInputMap", input));
+
+    [HarmonyPrefix]
+    [HarmonyPatch(nameof(NInputManager.ModifyKbOnlyKey))]
+    private static void BeforeModifyKbOnlyKey(NInputManager __instance, StringName input) =>
+        Guard.Run("Preparing a keyboard-only rebind", () => SeedUnbound(__instance, "_fKbInputMap", input));
+
+    private static void SeedUnbound(NInputManager manager, string liveField, StringName input) =>
+        LiveMap(manager, liveField)?.TryAdd(input, Key.None);
+
+    private static Dictionary<StringName, Key>? LiveMap(NInputManager manager, string field)
+    {
+        if (AccessTools.Field(typeof(NInputManager), field)?.GetValue(manager) is Dictionary<StringName, Key> map)
+            return map;
+        MainFile.Logger.Warn($"NInputManager.{field} not found; shortcut defaults may be missing.");
+        return null;
     }
 }
 
