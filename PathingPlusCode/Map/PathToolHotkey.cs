@@ -58,6 +58,10 @@ internal static class PathToolHotkey
         // The keyboard-only list is what makes that column bindable.
         AddToRemappable(NInputManager.remappableMKbInputs);
         AddToRemappable(NInputManager.remappableKbOnlyInputs);
+
+        // Last, once the default is in the patched table: the live map may already
+        // have been built without it.
+        InputDefaultsPatch.MergeIntoLiveMaps();
         // Deliberately not the controller list. Left off, the row simply says it has no
         // controller binding; added, the game's rebind path hands a button's previous
         // owner the button the rebound action used to have — and an action that starts
@@ -89,49 +93,12 @@ internal static class PathToolHotkey
     /// </summary>
     public static string? CurrentKeyLabel() => Guard.Run("Reading the path tool shortcut", () =>
     {
-        EnsureBound();
         var key = NInputManager.Instance?.GetCurrentHotkey(Action) ?? Key.None;
         // The game's own Settings rows print the enum name, warts and all — Key1 for
         // the 1 key. Matching it beats inventing a prettier name the rebinding screen
         // then contradicts.
         return key == Key.None ? null : key.ToString();
     }, null);
-
-    private static readonly AccessTools.FieldRef<NInputManager, Dictionary<StringName, Key>>? MKbInputMap =
-        AccessTools.Field(typeof(NInputManager), "_mKbInputMap") is { } field
-            ? AccessTools.FieldRefAccess<NInputManager, Dictionary<StringName, Key>>(field)
-            : null;
-
-    /// <summary>
-    /// Puts the default key into the live mouse-and-keyboard map if the shortcut is
-    /// missing from it.
-    ///
-    /// <see cref="InputDefaultsPatch" /> only helps if the patch exists when the game
-    /// reads its defaults, and nothing promises that. <c>NInputManager</c> builds its
-    /// map one frame into startup, while the mod loader first waits on a Steam Workshop
-    /// query and only then runs mod initializers. When the input manager wins that race,
-    /// as it does on 0.114, the map is built from the unpatched defaults, the shortcut
-    /// has no key, and Q does nothing at all, silently.
-    ///
-    /// A missing entry is only ever this: the game saves the whole map whenever a key is
-    /// rebound, so a player's own choice is always present. The default is held back if
-    /// another action already has the key, because the race may have let the player bind
-    /// Q elsewhere in the meantime.
-    /// </summary>
-    public static void EnsureBound()
-    {
-        if (NInputManager.Instance is not { } manager || MKbInputMap is null)
-            return;
-        var map = MKbInputMap(manager);
-        // Still the empty map from the field initializer: the manager has not loaded its
-        // bindings yet, and when it does it will read the patched defaults.
-        if (map is null || map.Count == 0 || map.ContainsKey(Action))
-            return;
-        if (map.Any(binding => binding.Value == DefaultKey && NInputManager.remappableMKbInputs.Contains(binding.Key)))
-            return;
-        map[Action] = DefaultKey;
-        MainFile.Logger.Info($"The path tool shortcut was missing from the key map; bound it to {DefaultKey}.");
-    }
 
     private static void AddToRemappable(IReadOnlyList<StringName> inputs)
     {
@@ -151,8 +118,8 @@ internal static class PathToolHotkey
 ///
 /// The defaults are the base every saved mapping is layered onto, and they are exactly
 /// what Reset to Default restores — so writing the shortcut into them covers a fresh
-/// profile, a returning one, and a reset with one hook, where injecting it after load
-/// would cover only the first.
+/// profile, a returning one, and a reset alike. The one thing it cannot cover is a map
+/// the game built before the patch existed; <see cref="MergeIntoLiveMaps" /> does that.
 /// </summary>
 [HarmonyPatch(typeof(NInputManager))]
 internal static class InputDefaultsPatch
@@ -161,6 +128,42 @@ internal static class InputDefaultsPatch
     [HarmonyPatch("DefaultHotkeyInputMap", MethodType.Getter)]
     private static void AfterDefaultHotkeyInputMap(Dictionary<StringName, Key> __result) =>
         __result[PathToolHotkey.Action] = PathToolHotkey.DefaultKey;
+
+    /// <summary>
+    /// Redoes the game's own merge — defaults first, the player's saved keys over them —
+    /// for any action the live maps are missing, now that the defaults include it.
+    ///
+    /// The patch above only helps if it exists when the game reads its defaults, and
+    /// nothing promises that. <c>NInputManager</c> builds its maps a frame into startup;
+    /// the mod loader first waits on a Steam Workshop query and only then runs mod
+    /// initializers. When the input manager wins, as it does on 0.114, the maps are built
+    /// from the unpatched table and the shortcut simply has no key — no error, nothing.
+    ///
+    /// Only missing actions are filled. The game saves the whole map whenever anything is
+    /// rebound, so a key the player chose is already there and is never touched; what is
+    /// missing is exactly what the merge would have supplied had it run after the patch.
+    /// An empty map means the manager has not loaded yet, and it will read the patched
+    /// defaults itself when it does.
+    /// </summary>
+    internal static void MergeIntoLiveMaps()
+    {
+        if (NInputManager.Instance is not { } manager)
+            return;
+        Merge(manager, "_mKbInputMap", "DefaultHotkeyInputMap");
+        Merge(manager, "_fKbInputMap", "DefaultKbOnlyInputMap");
+    }
+
+    private static void Merge(NInputManager manager, string liveField, string defaultsProperty)
+    {
+        if (AccessTools.Field(typeof(NInputManager), liveField)?.GetValue(manager)
+                is not Dictionary<StringName, Key> { Count: > 0 } live ||
+            AccessTools.PropertyGetter(typeof(NInputManager), defaultsProperty)?.Invoke(null, null)
+                is not Dictionary<StringName, Key> defaults)
+            return;
+        foreach (var (action, key) in defaults)
+            if (live.TryAdd(action, key))
+                MainFile.Logger.Info($"Input map was built before mods loaded; gave {action} its default, {key}.");
+    }
 }
 
 /// <summary>
@@ -178,11 +181,6 @@ internal static class InputDefaultsPatch
 internal static class InputSettingsTitlePatch
 {
     [HarmonyPrefix]
-    private static void BeforeReady()
-    {
+    private static void BeforeReady() =>
         Guard.Run("Naming the path tool row in Settings", PathToolHotkey.EnsureTitle);
-        // The row shows whatever the map holds, so it must not be built from a map
-        // missing the shortcut — it would read as unbound with Q free.
-        Guard.Run("Binding the path tool shortcut", PathToolHotkey.EnsureBound);
-    }
 }
