@@ -205,15 +205,24 @@ through `_Ready` leaves signals it never connected to be disconnected on the way
 a broken Settings panel for the game's own bindings, not merely a missing row.
 
 **The defaults patch can lose a startup race, so the game's merge is redone after it.**
-`NInputManager` builds its key maps one frame into startup, but the mod loader first
-awaits a Steam Workshop query and only then runs mod initializers. When the input
-manager wins (it does on 0.114), the maps are built from unpatched defaults and Q is
-simply not bound — no error, nothing. So `Install` ends with
+`NInputManager` builds its key maps as soon as Steam Input has initialised, but the mod
+loader first awaits a Steam Workshop query and only then runs mod initializers. When the
+input manager wins (it does on 0.114), the maps are built from unpatched defaults and Q
+is simply not bound — no error, nothing. So `Install` ends with
 `InputDefaultsPatch.MergeIntoLiveMaps`, which reads the (now patched) default tables and
 adds every action the live maps lack — the game's own defaults-then-saved merge, run
 again. It names no key: a rebinding is always present (the game saves the whole map on
-any rebind) and so is never touched. An empty live map means the manager has not loaded
-yet and will read the patched table itself.
+any rebind) and so is never touched. It holds a default back when another action already
+has that key, since a player may have given it away while the shortcut was missing. An
+empty live map means the manager has not loaded yet and will read the patched table
+itself.
+
+**A rebind must not assume the action has a key.** The game's rebind swaps keys, reading
+the rebound action's old key with `map[input]` and no check, so an action with no entry —
+the shortcut in the keyboard-only map, which has no default on purpose — threw there and
+left Settings → Input stuck listening. Prefixes on `ModifyMKbKey` / `ModifyKbOnlyKey` seed
+`Key.None` for a missing action first, so the key's previous holder becomes unbound
+instead.
 
 `ModStrings` is what makes that possible: **`LocTable.MergeWith` is public**, so a mod
 can add loc entries and then use any native widget that takes a `LocString` — the
@@ -711,8 +720,8 @@ Game coupling that a game update can move (verify after every update):
   `CreateLineForPlayer` / `SetDrawingModeLocal`, `NMapPoint.IsInputAllowed`,
   `NControllerManager.GetLeftAnalogStickDirection`,
   `NControllerMapDrawingInput._Process`, and — for the shortcut —
-  `NInputManager.DefaultHotkeyInputMap` (a property getter) and
-  `NInputSettingsEntry._Ready`.
+  `NInputManager.DefaultHotkeyInputMap` (a property getter),
+  `NInputManager.ModifyMKbKey` / `ModifyKbOnlyKey`, and `NInputSettingsEntry._Ready`.
 - Language and fonts: `LocManager.Instance.Language` (the game's three-letter codes)
   and `MegaLabel._Ready` applying `FontManager`'s substitute font; see `ModText`.
 - Loc tables: `settings_ui` (`INPUT_SETTINGS.INPUT_TITLE.pathing_plus_path_tool`) and
