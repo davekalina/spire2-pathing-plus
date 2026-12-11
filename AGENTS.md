@@ -742,15 +742,15 @@ Game coupling that a game update can move (verify after every update):
 - Scroll assumptions: the `_targetDragPos` clamp range [-600, 1800], and on 0.111 the
   "-600 + row * _distY" current-row formula that `GetRowScrollPos` replaced.
 - **Supported game versions.** `min_game_version` is 0.111.0, and the mod runs on
-  **both branches**: as of 2026-11-25 the default (`public`) branch is 0.111.1 and the
-  beta is 0.114.0. The Workshop item's Steam branch range is therefore empty — no
+  **both branches**: as of 2026-12-11 the default (`public`) branch is 0.111.1 and the
+  beta is 0.115.0. The Workshop item's Steam branch range is therefore empty — no
   minimum, no maximum, which is what a new upload gets by default. Until 2026-11-18 main
   was 0.107.1, which the loader refuses, and each uploaded version had its minimum branch
   set to `public-beta` on the item's change notes page; do that again only if main falls
   below `min_game_version`. Never set it through `workshop.json` (see
   `docs/sts2-modding.md`).
-- **One build serves every supported game version** (0.111 main, 0.114 beta, and 0.113
-  before it). Where the builds differ, the
+- **One build serves every supported game version** (0.111 main, 0.115 beta, and 0.113
+  and 0.114 before it). Where the builds differ, the
   call goes through `GameCompat` / `GameArt` by name and takes whichever form the running
   game has; never call a member that differs between them directly. A direct call
   compiles against whichever `sts2.dll` is installed and then throws
@@ -762,9 +762,19 @@ Game coupling that a game update can move (verify after every update):
   above, and the
   `compressed` atlas (renamed `compressed_atlas` in 0.113 and flattened, so
   `compressed.sprites/map/map_dot.tres` is now `compressed_atlas.sprites/map_dot.tres`).
+  0.115 needed nothing new: its `[sts2]` member references are identical to the 0.114
+  build's, and every Harmony target, reflected member, node path and resource above is
+  unchanged. Its map changes are behavioural and the mod follows them for free —
+  `SetMap`'s layout moved into `LayOutPoints` and the first floor (the start's children)
+  is no longer jittered, which routes pick up because endpoints are read from the live
+  nodes (`EndpointOf`); the scroll lerps now clamp their weight to [0, 1], with the same
+  [-600, 1800] rubber band. `NHotkeyManager` caches `MegaInput.AllInputs` as
+  `StringName`s, which changes nothing for the mod's action, since it is not in that list.
   To check a new build, compare the mod's `[sts2]` member references between a DLL
   built against the old game and one built against the new (`ilspycmd -il`): any
-  difference is a signature that moved.
+  difference is a signature that moved. The installed DLL in `mods/PathingPlus/` is a
+  ready-made "old" build. Decompiled source carries doc comments in some versions and
+  not others, so strip `///` lines before diffing two of them.
 - Input actions: `Controller.rightTrigger` for Zoom, `Controller.lStickPress` **and**
   `MegaInput.peek` (Steam Input commonly binds L3 to peek, so the game's own stick
   click never fires — the same class of gap as the analog stick) to reach for the
